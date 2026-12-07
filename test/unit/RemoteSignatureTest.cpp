@@ -115,8 +115,22 @@ void CheckEmbeddedSignature(const std::string& path, const std::vector<unsigned 
     REQUIRE(verified == (*shouldVerify ? 1 : 0));
 }
 
-std::vector<unsigned char> SignDigest(EVP_PKEY* key, const std::string& encodedDigest)
+std::vector<unsigned char> SignDigest(EVP_PKEY* key, const std::string& urlEncodedDigest)
 {
+    // beginSigning returns percent-encoded Base64.
+    std::string encodedDigest;
+    for (size_t i = 0; i < urlEncodedDigest.size(); ++i) {
+        if (urlEncodedDigest[i] != '%') {
+            encodedDigest.push_back(urlEncodedDigest[i]);
+            continue;
+        }
+
+        REQUIRE(i + 2 < urlEncodedDigest.size());
+        const auto hex = urlEncodedDigest.substr(i + 1, 2);
+        REQUIRE(hex.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos);
+        encodedDigest.push_back(static_cast<char>(std::stoul(hex, nullptr, 16)));
+        i += 2;
+    }
     // SHA-256 produces 32 bytes, encoded as 44 Base64 characters with one '='.
     REQUIRE(encodedDigest.size() == 44);
     REQUIRE(encodedDigest.back() == '=');
