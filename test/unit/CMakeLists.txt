@@ -1,4 +1,9 @@
-file(GLOB SOURCE_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} "[^.]*.h" "[^.]*.cpp")
+option(PODOFO_TEST_REMOTE_SIGNATURE_ONLY "Build only remote signing regression tests" OFF)
+if(PODOFO_TEST_REMOTE_SIGNATURE_ONLY)
+    set(SOURCE_FILES RemoteSignatureTest.cpp main.cpp)
+else()
+    file(GLOB SOURCE_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} "[^.]*.h" "[^.]*.cpp")
+endif()
 source_group("" FILES ${SOURCE_FILES})
 
 include_directories(
