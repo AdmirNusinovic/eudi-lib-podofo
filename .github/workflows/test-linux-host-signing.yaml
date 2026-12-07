@@ -28,7 +28,7 @@ jobs:
         run: |
           # v0.3.1 gates all unit tests on this directory. These tests generate their fixtures.
           mkdir -p extern/resources
-          cmake -S . -B build/host -DCMAKE_BUILD_TYPE=Release -DPODOFO_BUILD_TEST=ON
+          cmake -S . -B build/host -DCMAKE_BUILD_TYPE=Release -DPODOFO_BUILD_TEST=ON -DPODOFO_BUILD_EXAMPLES=OFF
       - name: Build host test executable
         run: cmake --build build/host --target podofo-unit --parallel 2
       - name: Run remote signing regressions

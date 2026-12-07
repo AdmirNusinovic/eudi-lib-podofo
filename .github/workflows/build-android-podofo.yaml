@@ -45,7 +45,7 @@ concurrency:
 
 jobs:
   build-android-brotli:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       BROTLI_VERSION: ${{ github.event.inputs.brotli_version || '1.0.9' }}
     
@@ -73,7 +73,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y cmake
 
       - name: Setup Android NDK
-        uses: nttld/setup-ndk@v1
+        uses: nttld/setup-ndk@v1.5.0
         if: steps.cache-android-brotli.outputs.cache-hit != 'true'
         id: setup-ndk
         with:
@@ -97,7 +97,7 @@ jobs:
           overwrite: true
 
   build-android-bzip2:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       BZIP2_VERSION: ${{ github.event.inputs.bzip2_version || '1.0.8' }}
 
@@ -120,7 +120,7 @@ jobs:
           tar -xzf build/android/bzip2/download/bzip2-${{ env.BZIP2_VERSION }}.tar.gz -C build/android/bzip2/build/
 
       - name: Setup Android NDK
-        uses: nttld/setup-ndk@v1
+        uses: nttld/setup-ndk@v1.5.0
         if: steps.cache-android-bzip2.outputs.cache-hit != 'true'
         id: setup-ndk
         with:
@@ -143,7 +143,7 @@ jobs:
           overwrite: true
 
   build-android-freetype:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [build-android-brotli, build-android-bzip2]
     env:
       BZIP2_VERSION: ${{ github.event.inputs.bzip2_version || '1.0.8' }}
@@ -183,7 +183,7 @@ jobs:
           path: build/android/bzip2/build/bzip2-${{ env.BZIP2_VERSION }}
 
       - name: Setup Android NDK
-        uses: nttld/setup-ndk@v1
+        uses: nttld/setup-ndk@v1.5.0
         if: steps.cache-android-freetype.outputs.cache-hit != 'true'
         id: setup-ndk
         with:
@@ -207,7 +207,7 @@ jobs:
           overwrite: true
 
   build-android-libpng:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       LIBPNG_VERSION: ${{ github.event.inputs.libpng_version || '1.6.43' }}
 
@@ -230,7 +230,7 @@ jobs:
           tar -xzf build/android/libpng/download/libpng-${{ env.LIBPNG_VERSION }}.tar.gz -C build/android/libpng/build/
 
       - name: Setup Android NDK
-        uses: nttld/setup-ndk@v1
+        uses: nttld/setup-ndk@v1.5.0
         if: steps.cache-android-libpng.outputs.cache-hit != 'true'
         id: setup-ndk
         with:
@@ -254,7 +254,7 @@ jobs:
           overwrite: true
 
   build-android-libxml2:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       LIBXML2_VERSION: ${{ github.event.inputs.libxml2_version || '2.12.3'}}
 
@@ -279,7 +279,7 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup Android NDK
-        uses: nttld/setup-ndk@v1
+        uses: nttld/setup-ndk@v1.5.0
         if: steps.cache-android-libxml2.outputs.cache-hit != 'true'
         id: setup-ndk
         with:
@@ -290,7 +290,7 @@ jobs:
         if: steps.cache-android-libxml2.outputs.cache-hit != 'true'
         run: |
           chmod +x scripts/android/libxml2/build.sh
-          ./scripts/android/libxml2/build.sh ${{ steps.setup-ndk.outputs.ndk-path }} build/android/libxml2 ${{ env.LIBXML2_VERSION }} --skip-prepare
+          ./scripts/android/libxml2/build.sh ${{ steps.setup-ndk.outputs.ndk-path }} build/android/libxml2 ${{ env.LIBXML2_VERSION }} --skip-prepare || { find build/android/libxml2 -name configure.log -o -name config.log | xargs -r tail -n 120; exit 1; }
         env:
           NDK_DIR: ${{ steps.setup-ndk.outputs.ndk-path }}
           LIBXML2_VERSION: ${{ env.LIBXML2_VERSION }}
@@ -303,7 +303,7 @@ jobs:
           overwrite: true
 
   build-android-openssl:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       OPENSSL_VERSION: ${{ github.event.inputs.openssl_version || '3.2.4' }}
 
@@ -326,7 +326,7 @@ jobs:
           tar xzf build/android/openssl/download/openssl-${{ env.OPENSSL_VERSION }}.tar.gz -C build/android/openssl/build/
 
       - name: Setup Android NDK
-        uses: nttld/setup-ndk@v1
+        uses: nttld/setup-ndk@v1.5.0
         if: steps.cache-android-openssl.outputs.cache-hit != 'true'
         id: setup-ndk
         with:
@@ -350,7 +350,7 @@ jobs:
           overwrite: true
 
   build-android-harfbuzz:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       HARFBUZZ_VERSION: ${{ github.event.inputs.harfbuzz_version || '11.2.1' }}
 
@@ -378,7 +378,7 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup Android NDK
-        uses: nttld/setup-ndk@v1
+        uses: nttld/setup-ndk@v1.5.0
         if: steps.cache-android-harfbuzz.outputs.cache-hit != 'true'
         id: setup-ndk
         with:
@@ -402,7 +402,7 @@ jobs:
           overwrite: true
 
   build-android-zlib:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       ZLIB_VERSION: ${{ github.event.inputs.zlib_version || '1.2.13' }}
 
@@ -426,7 +426,7 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup Android NDK
-        uses: nttld/setup-ndk@v1
+        uses: nttld/setup-ndk@v1.5.0
         if: steps.cache-android-zlib.outputs.cache-hit != 'true'
         id: setup-ndk
         with:
@@ -437,7 +437,7 @@ jobs:
         if: steps.cache-android-zlib.outputs.cache-hit != 'true'
         run: |
           chmod +x scripts/android/zlib/build.sh
-          ./scripts/android/zlib/build.sh ${{ steps.setup-ndk.outputs.ndk-path }} build/android/zlib ${{ env.ZLIB_VERSION }} --skip-prepare
+          ./scripts/android/zlib/build.sh ${{ steps.setup-ndk.outputs.ndk-path }} build/android/zlib ${{ env.ZLIB_VERSION }} --skip-prepare || { find build/android/zlib -name configure.log -o -name config.log | xargs -r tail -n 120; exit 1; }
         env:
           NDK_DIR: ${{ steps.setup-ndk.outputs.ndk-path }}
           ZLIB_VERSION: ${{ env.ZLIB_VERSION }}
@@ -450,7 +450,7 @@ jobs:
           overwrite: true
 
   build-android-podofo:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs:
       [
         build-android-freetype,
@@ -498,7 +498,7 @@ jobs:
           path: deps-android/openssl
 
       - name: Setup Android NDK
-        uses: nttld/setup-ndk@v1
+        uses: nttld/setup-ndk@v1.5.0
         id: setup-ndk
         with:
           ndk-version: r27c
@@ -523,7 +523,7 @@ jobs:
           overwrite: true
 
   publish-android-podofo-aar:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: build-android-podofo
 
     steps:
@@ -599,7 +599,7 @@ jobs:
           ./scripts/android/podofo-aar/organize_libs.sh ${{ steps.deps-android-brotli.outputs.download-path }} ${{ steps.deps-android-bzip2.outputs.download-path }} ${{ steps.deps-android-freetype.outputs.download-path }} ${{ steps.deps-android-harfbuzz.outputs.download-path }} ${{ steps.deps-android-libpng.outputs.download-path }} ${{ steps.deps-android-libxml2.outputs.download-path }} ${{ steps.deps-android-openssl.outputs.download-path }} ${{ steps.deps-android-podofo.outputs.download-path }} ${{ steps.deps-android-zlib.outputs.download-path }} build/android/aar
       
       - name: Setup Android NDK
-        uses: nttld/setup-ndk@v1
+        uses: nttld/setup-ndk@v1.5.0
         id: setup-ndk
         with:
           ndk-version: r27c
@@ -621,6 +621,8 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-34'
 
       - name: Build with Gradle Wrapper
         run: |
