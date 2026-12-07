@@ -1,0 +1,35 @@
+name: PoDoFo Linux host signing regression tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [iddeea-podofo-0.3.1]
+  pull_request:
+    paths:
+      - '.github/workflows/test-linux-host-signing.yaml'
+      - 'src/podofo/**'
+      - 'test/**'
+      - 'CMakeLists.txt'
+      - '.gitmodules'
+
+permissions:
+  contents: read
+
+jobs:
+  remote-signature:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake zlib1g-dev libssl-dev libfreetype-dev libfontconfig1-dev libxml2-dev libjpeg-dev libpng-dev libtiff-dev
+      - name: Configure host tests
+        run: |
+          # v0.3.1 gates all unit tests on this directory. These tests generate their fixtures.
+          mkdir -p extern/resources
+          cmake -S . -B build/host -DCMAKE_BUILD_TYPE=Release -DPODOFO_BUILD_TEST=ON
+      - name: Build host test executable
+        run: cmake --build build/host --target podofo-unit --parallel 2
+      - name: Run remote signing regressions
+        run: ctest --test-dir build/host --output-on-failure --no-tests=error -R '^(Remote RSA|Remote signing rejects|OpenSSL verifies a PDF)'

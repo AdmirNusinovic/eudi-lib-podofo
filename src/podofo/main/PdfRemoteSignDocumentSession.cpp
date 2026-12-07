@@ -19,8 +19,11 @@
 #include <openssl/x509v3.h>
 #include <openssl/ocsp.h>
 #include <openssl/err.h>
+#include <openssl/evp.h>
 #include <iomanip>
 #include <cstring>
+#include <limits>
+#include <string_view>
 
 namespace fs = std::filesystem;
 
@@ -196,12 +199,28 @@ std::string PoDoFo::PdfRemoteSignDocumentSession::beginSigning() {
  */
 void PoDoFo::PdfRemoteSignDocumentSession::finishSigning(const std::string& signedHash, const std::string& base64Tsr, const std::optional<ValidationData>& validationData) {
     try {
-        PoDoFo::charbuff buff = ConvertDSSHashToSignedHash(signedHash);
-        _results.Intermediate[_signerId] = buff;
-
         if (!_signer) {
             throw std::runtime_error("Signer not initialized");
         }
+
+        auto signature = ConvertDSSHashToSignedHash(signedHash);
+        const auto* der = _endCertificateDer.data();
+        std::unique_ptr<X509, decltype(&X509_free)> certificate(
+            d2i_X509(nullptr, &der, static_cast<long>(_endCertificateDer.size())), X509_free);
+        if (!certificate || der != _endCertificateDer.data() + _endCertificateDer.size())
+            throw std::runtime_error("Invalid signing certificate");
+
+        std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(
+            X509_get_pubkey(certificate.get()), EVP_PKEY_free);
+        if (!key)
+            throw std::runtime_error("Signing certificate has no usable public key");
+        const int keyType = EVP_PKEY_base_id(key.get());
+        if (keyType == EVP_PKEY_RSA || keyType == EVP_PKEY_RSA_PSS) {
+            const int expectedSize = EVP_PKEY_size(key.get());
+            if (expectedSize <= 0 || signature.size() != static_cast<size_t>(expectedSize))
+                throw std::runtime_error("RSA signature length does not match signing certificate");
+        }
+        _results.Intermediate[_signerId] = signature;
 
         std::string tsr;
 
@@ -286,19 +305,31 @@ std::string PoDoFo::PdfRemoteSignDocumentSession::ToBase64(const PoDoFo::charbuf
 }
 
 PoDoFo::charbuff PoDoFo::PdfRemoteSignDocumentSession::ConvertDSSHashToSignedHash(const std::string& DSSHash) {
-    BIO* raw_b64 = BIO_new(BIO_f_base64()); BIO_set_flags(raw_b64, BIO_FLAGS_BASE64_NO_NL);
-    BIO* raw_mem = BIO_new_mem_buf(DSSHash.data(), static_cast<int>(DSSHash.size()));
-    BIO* raw_chain = BIO_push(raw_b64, raw_mem);
-    PoDoFo::BioPtr bio(raw_chain);
+    const std::string_view encoded(DSSHash);
+    constexpr std::string_view alphabet =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    if (encoded.empty() || encoded.size() % 4 != 0 ||
+        encoded.size() > static_cast<size_t>(std::numeric_limits<int>::max()))
+        throw std::runtime_error("Invalid Base64 signature length");
 
-    std::vector<unsigned char> decoded(128);
-    int len = BIO_read(bio.get(), decoded.data(), static_cast<int>(decoded.size()));
-    if (len <= 0) throw std::runtime_error("Base64 decode failed");
-    decoded.resize(len);
+    const size_t padding = encoded.back() != '=' ? 0 :
+        (encoded[encoded.size() - 2] == '=' ? 2 : 1);
+    const auto payload = encoded.substr(0, encoded.size() - padding);
+    if (payload.find_first_not_of(alphabet) != std::string_view::npos)
+        throw std::runtime_error("Invalid Base64 signature characters");
+    const auto last = alphabet.find(payload.back());
+    if ((padding == 2 && (last & 0x0f) != 0) ||
+        (padding == 1 && (last & 0x03) != 0))
+        throw std::runtime_error("Invalid Base64 signature padding");
 
-    PoDoFo::charbuff result;
-    result.assign(decoded.begin(), decoded.end());
-    return result;
+    PoDoFo::charbuff decoded;
+    decoded.resize((encoded.size() / 4) * 3);
+    const int count = EVP_DecodeBlock(reinterpret_cast<unsigned char*>(decoded.data()),
+        reinterpret_cast<const unsigned char*>(encoded.data()), static_cast<int>(encoded.size()));
+    if (count < 0 || static_cast<size_t>(count) != decoded.size())
+        throw std::runtime_error("Base64 signature decode failed");
+    decoded.resize(decoded.size() - padding);
+    return decoded;
 }
 
 std::vector<unsigned char> PoDoFo::PdfRemoteSignDocumentSession::HexToBytes(const std::string& hex) {

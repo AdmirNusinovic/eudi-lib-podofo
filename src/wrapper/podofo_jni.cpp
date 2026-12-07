@@ -73,10 +73,6 @@ void PoDoFoWrapper::finalizeSigningWithSignedHash(const std::string& signedHash,
         throw std::runtime_error("PoDoFo session is not initialized.");
     }
 
-    if (signedHash.empty()) {
-        return;
-    }
-
     try {
         nativeSession->finishSigning(signedHash, tsr, validationData);
     } catch (const std::exception& e) {
