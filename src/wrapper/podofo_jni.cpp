@@ -15,8 +15,7 @@ std::unique_ptr<PoDoFoWrapper> PoDoFoWrapper::initialize(const std::string& conf
         __android_log_print(ANDROID_LOG_INFO, "PoDoFo", "Creating PdfRemoteSignDocumentSession with parameters:");
         __android_log_print(ANDROID_LOG_INFO, "PoDoFo", "  Conformance Level: %s", conformanceLevel.c_str());
         __android_log_print(ANDROID_LOG_INFO, "PoDoFo", "  Hash Algorithm: %s", hashAlgorithm.c_str());
-        __android_log_print(ANDROID_LOG_INFO, "PoDoFo", "  Input Path: %s", inputPath.c_str());
-        __android_log_print(ANDROID_LOG_INFO, "PoDoFo", "  Output Path: %s", outputPath.c_str());
+        // Do not log local document paths.
         __android_log_print(ANDROID_LOG_INFO, "PoDoFo", "  Certificate length: %zu", certificate.length());
         __android_log_print(ANDROID_LOG_INFO, "PoDoFo", "  Chain Certificates count: %zu", chainCertificates.size());
 
@@ -55,13 +54,13 @@ void PoDoFoWrapper::printState() const {
     }
 }
 
-std::string PoDoFoWrapper::calculateHash() {
+std::string PoDoFoWrapper::calculateHash(const PoDoFo::PdfRemoteSignDocumentSession::Appearance* appearance) {
     if (!nativeSession) {
         throw std::runtime_error("PoDoFo session is not initialized.");
     }
 
     try {
-        return nativeSession->beginSigning();
+        return nativeSession->beginSigning(appearance);
     } catch (const std::exception& e) {
         __android_log_print(ANDROID_LOG_ERROR, "PoDoFo", "Exception in calculateHash: %s", e.what());
         throw;
@@ -325,6 +324,30 @@ extern "C" {
 
         auto* wrapper = reinterpret_cast<PoDoFoWrapper*>(nativeHandle);
         wrapper->printState();
+    }
+
+    JNIEXPORT jstring JNICALL Java_com_podofo_android_PoDoFoWrapper_nativeVisibleHash(
+        JNIEnv* env, jobject, jlong handle, jint page, jdouble x, jdouble y,
+        jdouble width, jdouble height, jlong epoch, jbyteArray rgb, jbyteArray digest) {
+        if (!handle || !rgb || !digest || env->GetArrayLength(rgb) != 810000 ||
+            env->GetArrayLength(digest) != 32) {
+            throwJavaException(env, "Invalid signature appearance");
+            return nullptr;
+        }
+        try {
+            PoDoFo::PdfRemoteSignDocumentSession::Appearance appearance {
+                page, x, y, width, height, epoch, std::string(810000, 0), std::string(32, 0)
+            };
+            env->GetByteArrayRegion(rgb, 0, 810000, reinterpret_cast<jbyte*>(appearance.rgb.data()));
+            if (env->ExceptionCheck()) return nullptr;
+            env->GetByteArrayRegion(digest, 0, 32, reinterpret_cast<jbyte*>(appearance.digest.data()));
+            if (env->ExceptionCheck()) return nullptr;
+            auto hash = reinterpret_cast<PoDoFoWrapper*>(handle)->calculateHash(&appearance);
+            return stringToJstring(env, hash);
+        } catch (...) {
+            throwJavaException(env, "PDF not eligible for visible signature");
+            return nullptr;
+        }
     }
 
     JNIEXPORT jstring JNICALL Java_com_podofo_android_PoDoFoWrapper_nativeCalculateHash(

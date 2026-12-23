@@ -27,7 +27,7 @@ public:
 
     bool isLoaded() const;
     void printState() const;
-    std::string calculateHash();
+    std::string calculateHash(const PoDoFo::PdfRemoteSignDocumentSession::Appearance* appearance = nullptr);
     void finalizeSigningWithSignedHash(const std::string& signedHash, const std::string& tsr, const std::optional<PoDoFo::ValidationData>& validationData);
     std::string beginSigningLTA();
     void finishSigningLTA(const std::string& tsr, const std::optional<PoDoFo::ValidationData>& validationData);

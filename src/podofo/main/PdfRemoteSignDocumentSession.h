@@ -250,7 +250,14 @@ namespace PoDoFo {
          * @brief Start the signing process and compute the document hash to be signed remotely.
          * @return URL-encoded base64 of the hash that should be signed by a remote service.
          */
+        struct Appearance {
+            int page;
+            double x, y, width, height;
+            long long epoch;
+            std::string rgb, digest;
+        };
         std::string beginSigning();
+        std::string beginSigning(const Appearance* appearance);
         /**
          * @brief Finish the signing by injecting the remote signature and optional timestamp and DSS.
          * @param signedHash Base64-encoded signature/content returned by the remote signer.

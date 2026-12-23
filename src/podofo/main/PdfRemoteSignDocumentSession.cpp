@@ -12,6 +12,9 @@
 #include <podofo/private/OpenSSLInternal.h>
 #include <openssl/bio.h>
 #include <iterator>
+#include <algorithm>
+#include <cmath>
+#include <fstream>
 #include <openssl/ts.h>
 #include <openssl/asn1.h>
 #include <openssl/pkcs7.h>
@@ -106,14 +109,104 @@ PoDoFo::PdfRemoteSignDocumentSession::PdfRemoteSignDocumentSession(
  */
 PoDoFo::PdfRemoteSignDocumentSession::~PdfRemoteSignDocumentSession() = default;
 
+namespace {
+using namespace PoDoFo;
+
+// Coordinates are normalized against the displayed (rotated, clipped) page.
+Corners appearanceBounds(PdfPage& page, const PdfRemoteSignDocumentSession::Appearance& a) {
+    const auto crop = page.GetCropBoxRaw();
+    const auto media = page.GetMediaBoxRaw();
+    const double left = std::max(crop.X1, media.X1), right = std::min(crop.X2, media.X2);
+    const double bottom = std::max(crop.Y1, media.Y1), top = std::min(crop.Y2, media.Y2);
+    const double w = right - left, h = top - bottom;
+    if (!(w > 0 && h > 0 && std::isfinite(w) && std::isfinite(h) &&
+          a.x >= 0 && a.y >= 0 && a.width > 0 && a.height > 0 &&
+          a.x + a.width <= 1.000001 && a.y + a.height <= 1.000001))
+        throw std::runtime_error("Invalid signature rectangle");
+    const double u = a.x, v = a.y;
+    const double r = std::min(1.0, u + a.width), b = std::min(1.0, v + a.height);
+    switch (page.GetRotation()) {
+        case 0: return Corners(left + u*w, top - b*h, left + r*w, top - v*h);
+        case 90: return Corners(left + v*w, bottom + u*h, left + b*w, bottom + r*h);
+        case 180: return Corners(right - r*w, bottom + v*h, right - u*w, bottom + b*h);
+        case 270: return Corners(right - b*w, top - r*h, right - v*w, top - u*h);
+        default: throw std::runtime_error("Invalid rotation");
+    }
+}
+
+void verifySnapshot(const std::string& path, const std::string& expected) {
+    std::ifstream input(path, std::ios::binary);
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+    if (!input || !ctx || EVP_DigestInit_ex(ctx.get(), EVP_sha256(), nullptr) != 1)
+        throw std::runtime_error("Cannot check PDF");
+    char data[16384];
+    while (input.read(data, sizeof(data)) || input.gcount()) {
+        if (EVP_DigestUpdate(ctx.get(), data, input.gcount()) != 1)
+            throw std::runtime_error("Cannot check PDF");
+    }
+    unsigned char hash[EVP_MAX_MD_SIZE];
+    unsigned len = 0;
+    if (!input.eof() || input.bad() || EVP_DigestFinal_ex(ctx.get(), hash, &len) != 1 ||
+        len != 32 || expected.size() != len || std::memcmp(hash, expected.data(), len) != 0)
+        throw std::runtime_error("PDF differs from preview");
+}
+
+PdfSignature& visibleField(PdfMemDocument& doc, const PdfRemoteSignDocumentSession::Appearance& a) {
+    if (a.page < 0 || static_cast<unsigned>(a.page) >= doc.GetPages().GetCount() ||
+        doc.GetCatalog().GetDictionary().HasKey("Perms") || a.rgb.size() != 900 * 300 * 3)
+        throw std::runtime_error("Unsupported PDF permissions or appearance");
+    // Do not add a field to a signed, locked or dynamic form without a full policy evaluator.
+    if (auto form = doc.GetAcroForm()) {
+        if (form->GetDictionary().HasKey("XFA")) throw std::runtime_error("Dynamic PDF form");
+        for (auto field : doc.GetFieldsIterator()) {
+            if (!field || field->GetType() == PdfFieldType::Signature ||
+                field->GetDictionary().FindKeyParent("Lock") || field->GetFullName() == "Signature")
+                throw std::runtime_error("Existing signature or locked field");
+        }
+    }
+    auto& page = doc.GetPages().GetPageAt(a.page);
+    const auto bounds = appearanceBounds(page, a);
+    const bool sideways = page.GetRotation() == 90 || page.GetRotation() == 270;
+    const double width = sideways ? bounds.GetHeight() : bounds.GetWidth();
+    const double height = sideways ? bounds.GetWidth() : bounds.GetHeight();
+    if (!(width >= 108 && height >= 36 && std::abs(width / height - 3.0) < 0.06))
+        throw std::runtime_error("Invalid appearance size");
+    const auto& annotations = page.GetAnnotations();
+    for (unsigned i = 0; i < annotations.GetCount(); ++i) {
+        const auto other = annotations.GetAnnotAt(i).GetRectRaw();
+        if (other.X1 < bounds.X2 && other.X2 > bounds.X1 && other.Y1 < bounds.Y2 && other.Y2 > bounds.Y1)
+            throw std::runtime_error("Signature intersects an annotation");
+    }
+    auto& sig = page.CreateField<PdfSignature>("Signature", Rect(0, 0, width, height));
+    auto& widget = sig.MustGetWidget();
+    widget.SetRectRaw(bounds);
+    widget.SetFlags(PdfAnnotationFlags::Print);
+    auto form = doc.CreateXObjectForm(Rect(0, 0, width, height));
+    auto img = doc.CreateImage();
+    img->SetData(bufferview(a.rgb.data(), a.rgb.size()), 900, 300, PdfPixelFormat::RGB24, 2700);
+    PdfPainter painter;
+    painter.SetCanvas(*form);
+    painter.DrawImage(*img, 0, 0, width / 900.0, height / 300.0);
+    painter.FinishDrawing();
+    widget.SetAppearanceStream(*form);
+    sig.SetSignatureDate(PdfDate(std::chrono::seconds(a.epoch), std::chrono::minutes(0)));
+    return sig;
+}
+}
+
 /**
  * @brief Begins the signing process for the document
  * @return Base64-encoded hash that needs to be signed remotely
  * @throws std::runtime_error if signing process cannot be initiated
  */
 std::string PoDoFo::PdfRemoteSignDocumentSession::beginSigning() {
+    return beginSigning(nullptr);
+}
+
+std::string PoDoFo::PdfRemoteSignDocumentSession::beginSigning(const Appearance* appearance) {
     try {
         fs::copy_file(_documentInputPath, _documentOutputPath, fs::copy_options::overwrite_existing);
+        if (appearance) verifySnapshot(_documentOutputPath, appearance->digest);
         _stream = std::make_shared<PoDoFo::FileStreamDevice>(_documentOutputPath, PoDoFo::FileMode::Open);
 
         std::string cert;
@@ -125,10 +218,14 @@ std::string PoDoFo::PdfRemoteSignDocumentSession::beginSigning() {
         acroForm.GetDictionary().AddKey("SigFlags"_n, (int64_t)3);
 
         auto& page = _doc.GetPages().GetPageAt(0);
-        auto& field = page.CreateField("Signature", PoDoFo::PdfFieldType::Signature, PoDoFo::Rect(0, 0, 0, 0));
-        auto& signature = static_cast<PoDoFo::PdfSignature&>(field);
-        signature.MustGetWidget().SetFlags(PoDoFo::PdfAnnotationFlags::Invisible | PoDoFo::PdfAnnotationFlags::Hidden);
-        signature.SetSignatureDate(PoDoFo::PdfDate::LocalNow());
+        auto& signature = [&]() -> PoDoFo::PdfSignature& {
+            if (appearance) return visibleField(_doc, *appearance);
+            auto& field = page.CreateField("Signature", PoDoFo::PdfFieldType::Signature, PoDoFo::Rect(0, 0, 0, 0));
+            auto& signature = static_cast<PoDoFo::PdfSignature&>(field);
+            signature.MustGetWidget().SetFlags(PoDoFo::PdfAnnotationFlags::Invisible | PoDoFo::PdfAnnotationFlags::Hidden);
+            signature.SetSignatureDate(PoDoFo::PdfDate::LocalNow());
+            return signature;
+        }();
 
         if (_conformanceLevel == "ADES_B_B") {
             _cmsParams.SignatureType = PoDoFo::PdfSignatureType::PAdES_B;

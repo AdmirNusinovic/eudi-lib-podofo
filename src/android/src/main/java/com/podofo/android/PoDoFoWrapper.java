@@ -57,18 +57,8 @@ public class PoDoFoWrapper {
         this.chainCertificates = chainCertificates;
 
         // Initialize native wrapper
-        System.out.println("PoDoFoWrapper: Initializing PoDoFo wrapper");
-        System.out.println("PoDoFoWrapper: Conformance Level: " + conformanceLevel);
-        System.out.println("PoDoFoWrapper: Hash Algorithm: " + hashAlgorithm);
-        System.out.println("PoDoFoWrapper: Input Path: " + inputPath);
-        System.out.println("PoDoFoWrapper: Output Path: " + outputPath);
-        System.out.println("PoDoFoWrapper: Certificate: " + (certificate != null ? certificate : "null"));
-        System.out.println("PoDoFoWrapper: Chain Certificates count: " + (chainCertificates != null ? chainCertificates.length : 0));
-
-        System.out.println("PoDoFoWrapper: Calling nativeInit");
         nativeHandle = nativeInit(conformanceLevel, hashAlgorithm, inputPath, outputPath,
                 certificate, chainCertificates);
-        System.out.println("PoDoFoWrapper: nativeInit returned handle: " + nativeHandle);
 
         if (nativeHandle == 0) {
             Log.w(TAG, "Error during initialization: Failed to initialize native PoDoFo wrapper");
@@ -104,7 +94,20 @@ public class PoDoFoWrapper {
         if (nativeHandle == 0) {
             throw new PoDoFoException("Session not initialized");
         }
-        return nativeCalculateHash(nativeHandle);
+        String name = new java.io.File(inputPath).getName();
+        if (!name.startsWith("iddeea-visible-")) return nativeCalculateHash(nativeHandle);
+        Placement p = pending.get();
+        if (p == null || !name.equals(p.name) || !pending.compareAndSet(p, null)
+                || android.os.SystemClock.elapsedRealtime() > p.expires)
+            throw new PoDoFoException("Missing or expired appearance");
+        long epoch = System.currentTimeMillis() / 1000L;
+        byte[] rgb = p.renderer.render(certificate, epoch);
+        if (rgb == null || rgb.length != 810000) throw new PoDoFoException("Invalid appearance");
+        try {
+            return nativeVisibleHash(nativeHandle, p.page, p.x, p.y, p.w, p.h, epoch, rgb, p.digest);
+        } finally {
+            java.util.Arrays.fill(rgb, (byte) 0);
+        }
     }
 
     /**
@@ -251,6 +254,48 @@ public class PoDoFoWrapper {
 
     private native boolean nativeIsLoaded(long handle);
     private native void nativePrintState(long handle);
+    /** Render an opaque 900 x 300 RGB24 image for the selected end-entity certificate. */
+    public interface Renderer { byte[] render(String certificate, long epochSeconds); }
+
+    private static final class Placement {
+        final String name;
+        final int page;
+        final double x, y, w, h;
+        final byte[] digest;
+        final Renderer renderer;
+        final long expires = android.os.SystemClock.elapsedRealtime() + 600000L;
+        Placement(String name, int page, double x, double y, double w, double h,
+                  byte[] digest, Renderer renderer) {
+            this.name = name;
+            this.page = page;
+            this.x = x;
+            this.y = y;
+            this.w = w;
+            this.h = h;
+            this.digest = digest.clone();
+            this.renderer = renderer;
+        }
+    }
+
+    private static final java.util.concurrent.atomic.AtomicReference<Placement> pending =
+            new java.util.concurrent.atomic.AtomicReference<>();
+
+    public static void prepareVisible(String name, int page, double x, double y, double w, double h,
+                                      byte[] digest, Renderer renderer) {
+        if (!name.matches("iddeea-visible-[0-9a-f]{32}[.]pdf") || digest.length != 32 ||
+                renderer == null || page < 0 || !(x >= 0 && y >= 0 && w > 0 && h > 0 &&
+                x + w <= 1.000001 && y + h <= 1.000001))
+            throw new IllegalArgumentException("Invalid signature placement");
+        pending.set(new Placement(name, page, x, y, w, h, digest, renderer));
+    }
+
+    public static void clearVisible(String name) {
+        Placement current = pending.get();
+        if (current != null && current.name.equals(name)) pending.compareAndSet(current, null);
+    }
+
+    private native String nativeVisibleHash(long handle, int page, double x, double y,
+            double width, double height, long epoch, byte[] rgb, byte[] digest);
     private native String nativeCalculateHash(long handle);
     private native void nativeFinalizeSigningWithSignedHash(long handle, String signedHash, String tsr,
                                                             List<String> certificates, List<String> crls, List<String> ocsps);
